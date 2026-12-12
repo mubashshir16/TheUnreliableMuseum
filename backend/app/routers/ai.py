@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
@@ -100,6 +100,40 @@ async def get_ai_capabilities(exhibition_id: str) -> AICapabilitiesResponse:
     )
 
 
+def _expire_stale_job_if_needed(admin, job: dict, max_age_seconds: int = 720) -> dict:
+    """Recover a single stale queued/running job if its worker stopped updating."""
+    if job.get("status") not in ("queued", "running"):
+        return job
+    ts_raw = job.get("updated_at") or job.get("created_at")
+    if not ts_raw:
+        return job
+    try:
+        ts = datetime.fromisoformat(str(ts_raw).replace("Z", "+00:00"))
+        if datetime.now(timezone.utc) - ts > timedelta(seconds=max_age_seconds):
+            now_iso = datetime.now(timezone.utc).isoformat()
+            updated = (
+                admin.table("ai_analysis_jobs")
+                .update(
+                    {
+                        "status": "failed",
+                        "current_stage": "timed_out",
+                        "error_message": (
+                            "Analysis timed out after worker interruption. Click Analyze Exhibition to retry."
+                        ),
+                        "completed_at": now_iso,
+                    }
+                )
+                .eq("id", job["id"])
+                .execute()
+                .data
+            )
+            if updated:
+                return updated[0]
+    except Exception:
+        pass
+    return job
+
+
 @router.post(
     "/{exhibition_id}/analyze",
     response_model=AIJobResponse,
@@ -165,7 +199,9 @@ async def start_exhibition_analysis(
         or []
     )
     if active_jobs:
-        return AIJobResponse(**active_jobs[0])
+        refreshed_active = _expire_stale_job_if_needed(admin, active_jobs[0])
+        if refreshed_active.get("status") in ("queued", "running"):
+            return AIJobResponse(**refreshed_active)
 
     # Reuse up-to-date completed job unless force=True or invalidated
     if not payload.force and not ex_row.get("analysis_invalidated"):
@@ -267,7 +303,7 @@ async def get_ai_job(
     )
     if not rows:
         raise NotFoundError("AI analysis job not found.")
-    job = rows[0]
+    job = _expire_stale_job_if_needed(admin, rows[0])
     assert_exhibition_role(job["exhibition_id"], user, ["curator"])
     return AIJobResponse(**job)
 

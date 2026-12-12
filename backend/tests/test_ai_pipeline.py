@@ -614,3 +614,37 @@ def test_public_interactive_demo_analyze_endpoint(monkeypatch: pytest.MonkeyPatc
     assert len(body["contradictions"]) == 1
     assert body["contradictions"][0]["topic"] == "Gate status"
 
+
+def test_interrupted_ai_job_recovery_on_restart(monkeypatch) -> None:
+    fake = _FakeQueryWithOps()
+    fake.db["ai_analysis_jobs"].append(
+        {
+            "id": str(uuid.uuid4()),
+            "exhibition_id": str(uuid.uuid4()),
+            "requested_by": str(uuid.uuid4()),
+            "analysis_version": 1,
+            "source_fingerprint": "fp1",
+            "provider": "gemini",
+            "model_name": "gemini-3.5-flash",
+            "status": "running",
+            "progress_percent": 40,
+            "current_stage": "parallel_realities",
+            "stages_completed": ["evidence_and_audio", "contradiction_engine"],
+            "error_message": None,
+            "token_usage": {},
+        }
+    )
+
+    monkeypatch.setattr(pipeline_mod, "get_supabase_admin", lambda: fake)
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "dummy-service-role")
+    get_settings.cache_clear()
+
+    try:
+        recovered = pipeline_mod.recover_interrupted_ai_jobs()
+        assert recovered == 1
+        assert fake.db["ai_analysis_jobs"][0]["status"] == "failed"
+        assert fake.db["ai_analysis_jobs"][0]["current_stage"] == "interrupted"
+    finally:
+        get_settings.cache_clear()
+

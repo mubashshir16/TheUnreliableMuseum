@@ -906,3 +906,32 @@ async def run_exhibition_analysis_job(
             token_usage=usage_totals,
             completed_at=datetime.now(timezone.utc).isoformat(),
         )
+
+
+def recover_interrupted_ai_jobs() -> int:
+    """Mark any AI jobs left queued/running across a server restart or sleep as safely failed."""
+    settings = get_settings()
+    if not settings.supabase_configured:
+        return 0
+    try:
+        admin = get_supabase_admin()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        res = (
+            admin.table("ai_analysis_jobs")
+            .update(
+                {
+                    "status": "failed",
+                    "current_stage": "interrupted",
+                    "error_message": (
+                        "Analysis was interrupted by a server restart or idle sleep. "
+                        "Click Analyze Exhibition to run again safely."
+                    ),
+                    "completed_at": now_iso,
+                }
+            )
+            .in_("status", ["queued", "running"])
+            .execute()
+        )
+        return len(res.data or [])
+    except Exception:
+        return 0

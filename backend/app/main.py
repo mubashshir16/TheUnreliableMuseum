@@ -1,6 +1,8 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.ai.pipeline import recover_interrupted_ai_jobs
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.routers import (
@@ -13,6 +15,12 @@ from app.routers import (
     invitations,
     testimonies,
 )
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    recover_interrupted_ai_jobs()
+    yield
 
 
 def create_app() -> FastAPI:
@@ -28,6 +36,7 @@ def create_app() -> FastAPI:
         ),
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=lifespan,
     )
 
     app.add_middleware(
