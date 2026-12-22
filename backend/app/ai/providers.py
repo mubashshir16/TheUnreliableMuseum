@@ -111,13 +111,14 @@ class AIService:
         return genai.Client(api_key=self.settings.gemini_api_key)
 
     def _gemini_generate_with_fallback(self, client: genai.Client, *, contents, config):
-        """Invoke primary Gemini model and gracefully fall back on 429 quota/404 model unavailability."""
+        """Invoke primary Gemini model and gracefully fall back on 429/404/503 availability spikes."""
         candidates = list(
             dict.fromkeys(
                 [
                     self.settings.gemini_model,
                     "gemini-3.5-flash-lite",
                     "gemini-3.1-flash-lite",
+                    "gemini-3.5-flash",
                 ]
             )
         )
@@ -133,7 +134,17 @@ class AIService:
                 last_exc = exc
                 msg = str(exc).lower()
                 can_fallback = idx < len(candidates) - 1 and any(
-                    tok in msg for tok in ("429", "resource_exhausted", "quota", "404", "not_found")
+                    tok in msg
+                    for tok in (
+                        "429",
+                        "resource_exhausted",
+                        "quota",
+                        "404",
+                        "not_found",
+                        "503",
+                        "unavailable",
+                        "overloaded",
+                    )
                 )
                 if not can_fallback:
                     raise
