@@ -11,11 +11,19 @@ import {
 
 type AuthMode = "signin" | "signup" | "reset";
 
+function sanitizeRedirect(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) {
+    return "/dashboard";
+  }
+  return raw;
+}
+
 function SignInContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirect") || "/dashboard";
+  const redirectTo = sanitizeRedirect(searchParams.get("redirect"));
   const callbackError = searchParams.get("error");
+  const callbackDescription = searchParams.get("error_description");
 
   const configured = isSupabaseConfigured();
   const [mode, setMode] = useState<AuthMode>("signin");
@@ -24,7 +32,10 @@ function SignInContent() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(
-    callbackError ? "Authentication callback failed. Please try signing in again." : null
+    callbackError
+      ? callbackDescription ||
+          "Authentication callback failed. Please try signing in again."
+      : null
   );
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -95,6 +106,7 @@ function SignInContent() {
 
   const handleGoogleSignIn = async () => {
     setError(null);
+    setNotice(null);
     const supabase = getSupabaseBrowserClient();
     if (!supabase) {
       setError(
@@ -104,17 +116,57 @@ function SignInContent() {
     }
 
     setLoading(true);
-    const origin = window.location.origin;
-    const { error: oauthErr } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: `${origin}/auth/callback?next=${encodeURIComponent(
-          redirectTo
-        )}`,
-      },
-    });
-    if (oauthErr) {
-      setError(oauthErr.message);
+    try {
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/+$/, "");
+      const supabaseAnon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (supabaseUrl && supabaseAnon) {
+        try {
+          const res = await fetch(`${supabaseUrl}/auth/v1/settings`, {
+            headers: { apikey: supabaseAnon },
+          });
+          if (res.ok) {
+            const authSettings = (await res.json()) as {
+              external?: Record<string, boolean>;
+            };
+            if (authSettings.external && authSettings.external.google === false) {
+              setError(
+                "Google Sign-In is not yet enabled on Supabase. Enable Google under Supabase Authentication → Providers → Google, then retry."
+              );
+              setLoading(false);
+              return;
+            }
+          }
+        } catch {
+          // Continue to standard OAuth flow if settings pre-check cannot reach Supabase
+        }
+      }
+
+      const origin = window.location.origin;
+      const { data, error: oauthErr } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${origin}/auth/callback?next=${encodeURIComponent(
+            redirectTo
+          )}`,
+          queryParams: {
+            access_type: "offline",
+            prompt: "select_account",
+          },
+        },
+      });
+      if (oauthErr) {
+        setError(oauthErr.message);
+        setLoading(false);
+        return;
+      }
+      if (!data?.url) {
+        setError("Could not initialize Google OAuth redirect URL.");
+        setLoading(false);
+      }
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : "Google Sign-In failed unexpectedly."
+      );
       setLoading(false);
     }
   };

@@ -37,8 +37,8 @@ def _user_from_claims(payload: dict) -> AuthenticatedUser:
         id=str(user_id),
         email=payload.get("email", ""),
         full_name=meta.get("full_name") or meta.get("name"),
-        display_name=meta.get("display_name") or meta.get("full_name"),
-        avatar_url=meta.get("avatar_url"),
+        display_name=meta.get("display_name") or meta.get("full_name") or meta.get("name"),
+        avatar_url=meta.get("avatar_url") or meta.get("picture"),
     )
 
 
@@ -98,8 +98,8 @@ def _verify_token_with_supabase(token: str) -> AuthenticatedUser:
             id=str(user.id),
             email=getattr(user, "email", "") or "",
             full_name=meta.get("full_name") or meta.get("name"),
-            display_name=meta.get("display_name") or meta.get("full_name"),
-            avatar_url=meta.get("avatar_url"),
+            display_name=meta.get("display_name") or meta.get("full_name") or meta.get("name"),
+            avatar_url=meta.get("avatar_url") or meta.get("picture"),
         )
     except UnauthorizedError:
         raise
