@@ -16,9 +16,14 @@ export async function GET(request: Request) {
   const safeNext = sanitizeNextPath(searchParams.get("next"));
 
   const forwardedHost = request.headers.get("x-forwarded-host");
-  const isLocalEnv = process.env.NODE_ENV === "development";
-  const redirectBase =
-    !isLocalEnv && forwardedHost ? `https://${forwardedHost}` : origin;
+  const forwardedProto = request.headers.get("x-forwarded-proto") || "https";
+  const isLocalHost =
+    !forwardedHost ||
+    forwardedHost.startsWith("localhost") ||
+    forwardedHost.startsWith("127.0.0.1");
+  const redirectBase = isLocalHost
+    ? origin
+    : `${forwardedProto}://${forwardedHost}`;
 
   if (oauthError) {
     const errUrl = new URL("/sign-in", redirectBase);
