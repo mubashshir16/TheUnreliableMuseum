@@ -12,7 +12,9 @@ services:
       - key: APP_ENV
         value: production
       - key: CORS_ORIGINS
-        sync: false
+        value: https://the-unreliable-museum.vercel.app
+      - key: FRONTEND_URL
+        value: https://the-unreliable-museum.vercel.app
       - key: MAX_UPLOAD_MB
         value: "25"
       - key: SUPABASE_URL
@@ -28,7 +30,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-3.5-flash
+        value: gemini-2.5-flash
       - key: GEMINI_EMBEDDING_MODEL
         value: gemini-embedding-001
       - key: AI_REQUEST_TIMEOUT_SEC

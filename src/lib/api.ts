@@ -407,34 +407,110 @@ async function getAccessToken(): Promise<string | null> {
   return data.session?.access_token ?? null;
 }
 
+function isLocalBackend(): boolean {
+  return (
+    API_BASE_URL.includes("localhost") || API_BASE_URL.includes("127.0.0.1")
+  );
+}
+
+function buildNetworkErrorMessage(timedOut: boolean): string {
+  if (isLocalBackend()) {
+    return timedOut
+      ? `Local museum backend (${API_BASE_URL}) timed out while processing the request.`
+      : `Could not reach the local museum backend (${API_BASE_URL}). Ensure FastAPI is running on port 8000.`;
+  }
+  return timedOut
+    ? `Museum API request timed out (${API_BASE_URL}). Render free-tier instances can take ~30–45 seconds to wake from sleep—please retry.`
+    : `Unable to reach the museum API service (${API_BASE_URL}). If the backend was waking from sleep or blocked by CORS, wait a few seconds and retry.`;
+}
+
+function isRetryableColdStartStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}
+
 async function apiRequest<T>(
   path: string,
-  options: RequestInit & { auth?: boolean } = {}
+  options: RequestInit & {
+    auth?: boolean;
+    timeoutMs?: number;
+    retryOnColdStart?: boolean;
+  } = {}
 ): Promise<T> {
-  const headers = new Headers(options.headers);
-  if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
+  const {
+    auth = true,
+    timeoutMs = 55000,
+    retryOnColdStart = (options.method || "GET").toUpperCase() === "GET",
+    ...fetchOptions
+  } = options;
+
+  const headers = new Headers(fetchOptions.headers);
+  if (!(fetchOptions.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  if (options.auth !== false) {
+  if (auth) {
     const token = await getAccessToken();
     if (token) {
       headers.set("Authorization", `Bearer ${token}`);
     }
   }
 
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}/api/v1${path}`, {
-      ...options,
-      headers,
-    });
-  } catch {
-    throw new ApiClientError(
-      "Could not reach the museum backend server. Ensure FastAPI is running on port 8000.",
-      "network_error",
-      503
-    );
+  const url = `${API_BASE_URL}/api/v1${path}`;
+  const maxAttempts = retryOnColdStart ? 2 : 1;
+  let response: Response | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      response = await fetchWithTimeout(
+        url,
+        { ...fetchOptions, headers },
+        timeoutMs
+      );
+      if (attempt < maxAttempts && isRetryableColdStartStatus(response.status)) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      break;
+    } catch (err) {
+      const timedOut =
+        err instanceof DOMException && err.name === "AbortError";
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      throw new ApiClientError(
+        buildNetworkErrorMessage(timedOut),
+        timedOut ? "timeout_error" : "network_error",
+        503
+      );
+    }
+  }
+
+  if (!response) {
+    throw new ApiClientError(buildNetworkErrorMessage(false), "network_error", 503);
   }
 
   const text = await response.text();
@@ -469,6 +545,7 @@ export function uploadWithProgress<T>(
     const token = await getAccessToken();
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_BASE_URL}/api/v1${path}`);
+    xhr.timeout = 90000;
     if (token) {
       xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     }
@@ -501,10 +578,20 @@ export function uploadWithProgress<T>(
       }
     };
 
+    xhr.ontimeout = () => {
+      reject(
+        new ApiClientError(
+          buildNetworkErrorMessage(true),
+          "timeout_error",
+          504
+        )
+      );
+    };
+
     xhr.onerror = () => {
       reject(
         new ApiClientError(
-          "Upload failed because the backend server is unreachable.",
+          buildNetworkErrorMessage(false),
           "network_error",
           503
         )
@@ -741,6 +828,8 @@ export const museumApi = {
   askExhibition: (exhibitionId: string, question: string, topK = 6) =>
     apiRequest<ApiAIAskResponse>(`/ai/${exhibitionId}/ask`, {
       method: "POST",
+      timeoutMs: 60000,
+      retryOnColdStart: true,
       body: JSON.stringify({ question, top_k: topK }),
     }),
 
@@ -771,6 +860,10 @@ export const museumApi = {
       }
     ),
 
+  warmUpBackend: (): void => {
+    fetch(`${API_BASE_URL}/api/v1/health`, { method: "GET" }).catch(() => {});
+  },
+
   demoAnalyzeStatements: (body: {
     event_title: string;
     statements: {
@@ -783,6 +876,8 @@ export const museumApi = {
     apiRequest<ApiDemoAnalyzeResponse>("/ai/demo-analyze", {
       method: "POST",
       auth: false,
+      timeoutMs: 65000,
+      retryOnColdStart: true,
       body: JSON.stringify(body),
     }),
 };

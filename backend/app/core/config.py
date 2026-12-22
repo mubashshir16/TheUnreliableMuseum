@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     api_host: str = Field(default="0.0.0.0")
     api_port: int = Field(default=8000)
     cors_origins: str = Field(default="http://localhost:3000")
+    frontend_url: str = Field(default="https://the-unreliable-museum.vercel.app")
+    cors_origin_regex: str = Field(
+        default=r"^https://the-unreliable-museum(?:-[a-z0-9-]+)?\.vercel\.app$"
+    )
     max_upload_mb: int = Field(default=25, ge=1, le=100)
 
     # Supabase credentials (service_role_key stays strictly server-side)
@@ -63,7 +67,16 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> List[str]:
-        return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
+        origins: List[str] = []
+        for raw in self.cors_origins.split(","):
+            cleaned = raw.strip().strip('"').strip("'").rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+        if self.app_env.strip().lower() != "development":
+            prod_front = (self.frontend_url or "").strip().strip('"').strip("'").rstrip("/")
+            if prod_front and prod_front not in origins:
+                origins.append(prod_front)
+        return origins
 
     @property
     def max_upload_bytes(self) -> int:

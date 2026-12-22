@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
@@ -182,6 +182,10 @@ export function InteractiveDemo() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    museumApi.warmUpBackend();
+  }, []);
+
   const isDefaultUnmodified = useMemo(() => {
     return statements.every(
       (s, idx) =>
@@ -196,6 +200,11 @@ export function InteractiveDemo() {
     setStatusMessage(
       "Sending witness statements to Gemini for claim & contradiction analysis..."
     );
+    const wakeNoticeTimer = setTimeout(() => {
+      setStatusMessage(
+        "Waking museum AI service & running Gemini analysis (first Render request can take ~30–45s)..."
+      );
+    }, 4500);
 
     try {
       const live = await museumApi.demoAnalyzeStatements({
@@ -224,6 +233,7 @@ export function InteractiveDemo() {
         setStatusMessage(null);
       }
     } finally {
+      clearTimeout(wakeNoticeTimer);
       setAnalyzing(false);
     }
   };

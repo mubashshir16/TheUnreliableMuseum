@@ -594,3 +594,28 @@ def test_phase4_visitor_interpretations_with_refs_and_version_gating(
     assert len(res_allowed.json()) == 2
 
 
+def test_production_cors_preflight_allows_vercel_origin(monkeypatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000")
+    get_settings.cache_clear()
+    try:
+        from app.main import create_app
+
+        prod_client = TestClient(create_app())
+        pre = prod_client.options(
+            "/api/v1/ai/demo-analyze",
+            headers={
+                "Origin": "https://the-unreliable-museum.vercel.app",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert pre.status_code == 200
+        assert (
+            pre.headers.get("access-control-allow-origin")
+            == "https://the-unreliable-museum.vercel.app"
+        )
+    finally:
+        get_settings.cache_clear()
+
+
